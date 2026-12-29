@@ -1,0 +1,15 @@
+/* AURORA HOUSE page shell: the canvas is the game; this only frames it. */
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; display: grid; place-items: center;
+  background: radial-gradient(1200px 700px at 50% 18%, #123a6b 0%, #050d24 62%, #02060f 100%);
+  font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif; color: #cfe8f7;
+}
+#rink { width: min(1280px, 98vw); padding: 10px 0 4px; }
+#game {
+  width: 100%; height: auto; display: block; border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(125, 211, 252, 0.35);
+  background: #07182e; cursor: crosshair;
+}
+#help { text-align: center; font-size: 14px; margin: 10px 6px 14px; color: #9fc7e8; }
+#help b { color: #ffd166; }
