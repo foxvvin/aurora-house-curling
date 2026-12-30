@@ -17,7 +17,11 @@ steals and blanks are called by the broadcast commentary, frost
 patches slow stones, and brush trails polish the ice for the stones
 that follow. A house-cam magnifier, ends scoreboard, synthesised
 granite-and-brush audio and a post-match stat line complete the
-broadcast.
+broadcast. Live counting badges number the stones scoring right now,
+broom stamina rewards pulsing the brush over holding it down, the aim
+line ends in a ghost stone where the call's weight finishes, granite
+hits spray ice chips, and the rival skip now imagines your best reply
+before committing (two-ply) with three weights per line.
 
 ## Run it
 

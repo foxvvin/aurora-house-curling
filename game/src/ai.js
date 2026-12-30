@@ -35,9 +35,12 @@ function candidateShots(stones, team, rival, stonesLeft, hasHammer) {
     && Math.hypot(s.x - SHEET.teeX, s.y - SHEET.centreY) <= SHEET.houseRadius + 16);
   const ownGuards = stones.filter((s) => s.inPlay && s.team === team && inFreeGuardZone(s));
 
-  // Draws to spots around the button, both turns.
-  for (const [tx, ty] of [[0, 0], [-46, -40], [-46, 40], [30, -64], [30, 64], [-88, 0]]) {
-    for (const spin of [1, -1]) shots.push(aimAt(tx, ty, spin, 'draw'));
+  // Draws to spots around the button, both turns, three weights each —
+  // a skip who only imagines one weight per line leaves stones short.
+  for (const [tx, ty] of [[0, 0], [-46, -40], [-46, 40], [30, -64], [30, 64], [-88, 0], [-20, -96], [-20, 96]]) {
+    for (const spin of [1, -1]) for (const w of [0.96, 1.0, 1.05]) {
+      const shot = aimAt(tx, ty, spin, 'draw'); shot.speedFactor = w; shots.push(shot);
+    }
   }
   // Guards in front of the house.
   for (const gy of [-70, 0, 70]) for (const spin of [1, -1]) {
@@ -45,9 +48,9 @@ function candidateShots(stones, team, rival, stonesLeft, hasHammer) {
   }
   // Takeouts on every opponent stone in the house, hit-and-roll angles.
   for (const target of foeInHouse) {
-    for (const roll of [-0.02, 0, 0.02]) {
+    for (const roll of [-0.02, 0, 0.02]) for (const w of [1.45, 1.62, 1.85]) {
       shots.push({
-        kind: 'takeout', spin: roll >= 0 ? 1 : -1, speedFactor: 1.62,
+        kind: 'takeout', spin: roll >= 0 ? 1 : -1, speedFactor: w,
         angle: Math.atan2(target.y - SHEET.centreY, target.x - SHEET.hackX) + roll,
         target,
       });
@@ -95,7 +98,7 @@ export function chooseAiShot(state, rival, rng) {
   const team = 'rival';
   const base = drawSpeed(state.ice);
   const candidates = candidateShots(state.stones, team, rival, state.rivalStonesLeft, state.hammer === team);
-  let best = null;
+  const scored = [];
   for (const shot of candidates) {
     const speed = base * shot.speedFactor;
     const after = simulateShot(state.stones, { ...shot, team, id: 'ai-look', speed }, state.ice);
@@ -103,7 +106,24 @@ export function chooseAiShot(state, rival, rng) {
     if (shot.kind === 'takeout') value += rival.aggression * 0.7;
     if (shot.kind === 'guard' && rival.style === 'defensive') value += 0.5;
     value += rng() * (1 - rival.skill) * 1.4;   // weaker skips misread the sheet
-    if (!best || value > best.value) best = { ...shot, speed, value };
+    scored.push({ ...shot, speed, value, after });
+  }
+  scored.sort((a, b) => b.value - a.value);
+  // Two-ply: the best few lines are re-valued after imagining the
+  // opponent's strongest reply, so the skip stops leaving easy answers.
+  // Stronger rivals look deeper; Maren mostly plays the sheet she sees.
+  const depth = rival.skill > 0.85 ? 7 : rival.skill > 0.7 ? 4 : 2;
+  let best = null;
+  for (const shot of scored.slice(0, depth)) {
+    let replyGain = 0;
+    const replies = candidateShots(shot.after, 'you', rival, 1, false);
+    for (const reply of replies) {
+      const afterReply = simulateShot(shot.after,
+        { ...reply, team: 'you', id: 'reply-look', speed: base * reply.speedFactor }, state.ice);
+      replyGain = Math.max(replyGain, evaluateSheet(afterReply, 'you', rival));
+    }
+    const value = shot.value - 0.5 * Math.max(0, replyGain);
+    if (!best || value > best.value) best = { ...shot, value };
   }
   // Execution noise: angle and weight wobble inversely with skill.
   const wobble = 1 - rival.skill;

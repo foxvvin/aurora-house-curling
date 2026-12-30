@@ -4,10 +4,15 @@
 // vector art — no image assets — so the screenshots are the game.
 
 import { VIEW, SHEET, TEAMS, SHOT_CALLS, RIVALS } from './config.js';
+import { scoreEnd } from './physics.js';
 
 const FONT = '"Avenir Next", "Segoe UI", system-ui, sans-serif';
 
 export function drawScene(ctx, state, time) {
+  ctx.save();
+  if (state.shake > 0.2) {
+    ctx.translate(Math.sin(time / 31) * state.shake, Math.cos(time / 27) * state.shake * 0.7);
+  }
   drawSky(ctx, state, time);
   drawSheet(ctx, state);
   drawTrails(ctx, state);
@@ -20,8 +25,42 @@ export function drawScene(ctx, state, time) {
     drawBottomBar(ctx, state, time);
   }
   if (state.mode === 'menu' || state.mode === 'cup') drawMenu(ctx, state, time);
+  drawParticles(ctx, state);
   if (state.mode === 'endScore') drawEndOverlay(ctx, state);
   if (state.mode === 'matchEnd') drawMatchOverlay(ctx, state);
+  ctx.restore();
+}
+
+// Ice-chip spray and impact rings from granite collisions.
+function drawParticles(ctx, state) {
+  for (const p of state.particles || []) {
+    const a = Math.max(0, p.life / p.maxLife);
+    if (p.ring) {
+      ctx.strokeStyle = `rgba(255,255,255,${0.75 * a})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.fillStyle = `rgba(240,250,255,${0.9 * a})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+// Live counting: which stones score if the end stopped right now,
+// numbered nearest-first like a broadcast graphic.
+export function countingStones(state) {
+  const result = scoreEnd(state.stones);
+  if (!result.team) return { team: null, points: 0, ranked: [] };
+  const ranked = state.stones
+    .filter((st) => st.inPlay
+      && Math.hypot(st.x - SHEET.teeX, st.y - SHEET.centreY) <= SHEET.houseRadius + SHEET.stoneRadius)
+    .map((st) => ({ stone: st, d: Math.hypot(st.x - SHEET.teeX, st.y - SHEET.centreY) }))
+    .sort((a, b) => a.d - b.d);
+  const counting = [];
+  for (const entry of ranked) {
+    if (entry.stone.team !== result.team) break;
+    counting.push(entry.stone);
+  }
+  return { team: result.team, points: result.points, ranked: counting };
 }
 
 function drawSky(ctx, state, time) {
@@ -177,6 +216,16 @@ function drawAimPreview(ctx, state) {
     ctx.fillStyle = '#ffffff';
     ctx.fillText(state.call.name, target.x, target.y - 41);
   }
+  // Ghost stone: where this line finishes at the call's weight.
+  if (state.aimGhost) {
+    ctx.save(); ctx.globalAlpha = 0.5;
+    drawStone(ctx, { x: state.aimGhost.x, y: state.aimGhost.y, team: 'you' }, 0);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(215,38,61,0.85)'; ctx.lineWidth = 2.4;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.arc(state.aimGhost.x, state.aimGhost.y, 21, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
   // Curler in the hack, stone in hand.
   drawCurler(ctx, SHEET.hackX - 6, SHEET.centreY, TEAMS.you, 0);
   drawStone(ctx, { x: SHEET.hackX + 26, y: SHEET.centreY, team: 'you' }, 0);
@@ -211,8 +260,25 @@ export function drawStone(ctx, stone, time) {
 
 function drawStones(ctx, state, time) {
   for (const stone of state.stones) {
-    if (stone.inPlay) drawStone(ctx, stone, time);
+    if (!stone.inPlay) continue;
+    // Motion streak behind a travelling stone.
+    const speed = Math.hypot(stone.vx || 0, stone.vy || 0);
+    if (speed > 90) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      line(ctx, stone.x - stone.vx * 0.16, stone.y - stone.vy * 0.16, stone.x, stone.y);
+    }
+    drawStone(ctx, stone, time);
   }
+  // Numbered badges on the stones currently counting.
+  const counting = countingStones(state);
+  counting.ranked.forEach((stone, i) => {
+    const pulse = i === 0 ? 1 + Math.sin(time / 240) * 0.14 : 1;
+    ctx.beginPath(); ctx.arc(stone.x + 15, stone.y - 15, 10 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = TEAMS[stone.team].handle; ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.font = `900 12px ${FONT}`; ctx.textAlign = 'center';
+    ctx.fillText(String(i + 1), stone.x + 15, stone.y - 11);
+  });
 }
 
 function drawCurler(ctx, x, y, team, lean) {
@@ -295,6 +361,18 @@ function drawHud(ctx, state) {
   line(ctx, sx, sy + 20, sx + state.endsTotal * cell, sy + 20);
   line(ctx, sx, sy + 46, sx + state.endsTotal * cell, sy + 46);
 
+  // Live shot chip: who is counting, and how many.
+  const counting = countingStones(state);
+  if (counting.team) {
+    const label = counting.team === 'you' ? `SHOT: YOU +${counting.points}` : `SHOT: ${state.rival.name} +${counting.points}`;
+    ctx.font = `900 15px ${FONT}`;
+    const w = ctx.measureText(label).width + 26;
+    ctx.fillStyle = TEAMS[counting.team].handle;
+    roundRect(ctx, 268, 92, w, 24, 12); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+    ctx.fillText(label, 268 + w / 2, 109);
+  }
+
   // Stones remaining pips under the score.
   drawStonePips(ctx, 486, 112, state.stonesLeft.you, TEAMS.you);
   drawStonePips(ctx, 716, 112, state.stonesLeft.rival, TEAMS.rival);
@@ -375,10 +453,20 @@ function drawBottomBar(ctx, state, time) {
   ctx.textAlign = 'right';
   ctx.fillText(state.spin > 0 ? 'TURN: IN-TURN (Q/E)' : 'TURN: OUT-TURN (Q/E)', mx + mw, my - 6);
 
+  // Broom stamina: pulse the brush, do not just hold it down.
+  const bx = 690, by = 612, bw = 150;
+  ctx.fillStyle = '#bfe3ff'; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'left';
+  ctx.fillText('BROOM', bx, by - 4);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  roundRect(ctx, bx + 52, by - 13, bw, 11, 6); ctx.fill();
+  const broom = state.broom ?? 1;
+  ctx.fillStyle = broom > 0.45 ? '#37e6a0' : broom > 0.25 ? '#ffd166' : '#d7263d';
+  roundRect(ctx, bx + 52, by - 13, Math.max(8, broom * bw), 11, 6); ctx.fill();
+
   // Turn prompt + commentary.
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffd166'; ctx.font = `900 20px ${FONT}`;
-  ctx.fillText(state.prompt || '', 690, 640);
+  ctx.fillText(state.prompt || '', 690, 642);
   ctx.fillStyle = '#e6f2fb'; ctx.font = `600 16.5px ${FONT}`;
   wrapText(ctx, state.commentary || '', 690, 668, 360, 21, 2);
 }
@@ -392,7 +480,7 @@ function drawMenu(ctx, state, time) {
   ctx.fillStyle = '#ffffff'; ctx.font = `900 86px ${FONT}`;
   ctx.fillText('AURORA HOUSE', VIEW.width / 2, 272);
   ctx.font = `600 21px ${FONT}`; ctx.fillStyle = '#cfe8f7';
-  ctx.fillText('Call the shot. Set the weight. Sweep it home.', VIEW.width / 2, 308);
+  ctx.fillText('Call the shot. Set the weight. Sweep it home. Live counting, broom stamina, living ice.', VIEW.width / 2, 308);
 
   // Rival cards.
   RIVALS.forEach((rival, i) => {

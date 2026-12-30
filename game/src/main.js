@@ -34,6 +34,7 @@ const state = {
   call: SHOT_CALLS[0], callTarget: null, aimAngle: 0, aimPreview: [],
   spin: 1, power: 0, charging: false, chargeDir: 1,
   delivered: null, sweeping: false, liveTrail: null,
+  broom: 1, particles: [], shake: 0, aimGhost: null,
   ice: { friction: 50, frost: [], trails: [] },
   prompt: '', commentary: 'Welcome to Aurora House.',
   endMessage: '', stats: freshStats(),
@@ -113,6 +114,7 @@ function deliver(team, angle, speed, spin, callId) {
   state.beforeShot = state.stones.map((s) => ({ ...s }));
   state.stones.push(stone);
   state.delivered = stone;
+  state.broom = 1;   // fresh sweepers for every delivery
   state.liveTrail = [{ x: stone.x, y: stone.y }];
   state.stonesLeft[team]--;
   state.thrownThisEnd++;
@@ -272,6 +274,7 @@ function updateAim() {
     if (i % 3 === 0) state.aimPreview.push({ x, y });
     if (x > SHEET.backX + 30) break;
   }
+  state.aimGhost = ghost && ghost.inPlay ? { x: ghost.x, y: ghost.y } : null;
   return ghost;
 }
 
@@ -288,6 +291,31 @@ function aiDeliver() {
   state.call = SHOT_CALLS.find((c) => c.id === shot.kind) || SHOT_CALLS[0];
   deliver('rival', shot.angle, shot.speed, shot.spin, shot.kind);
   state.aiSweep = shot.sweep;
+}
+
+// Granite-on-granite: a spray of ice chips and a ring flash, harder
+// hits shake the broadcast camera a touch.
+function spawnImpact(event) {
+  const n = Math.min(26, 6 + Math.floor(event.power / 9));
+  for (let i = 0; i < n; i++) {
+    const a = rng() * Math.PI * 2, v = 40 + rng() * event.power * 0.55;
+    state.particles.push({
+      x: event.x, y: event.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 26,
+      life: 0.55 + rng() * 0.4, maxLife: 0.95, r: 1.6 + rng() * 2.6,
+    });
+  }
+  state.particles.push({ ring: true, x: event.x, y: event.y, life: 0.32, maxLife: 0.32, r: 8 });
+  if (event.power > 150) state.shake = Math.min(5, event.power / 55);
+}
+
+function updateParticles(dt) {
+  for (const p of state.particles) {
+    p.life -= dt;
+    if (p.ring) { p.r += dt * 190; continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vy += 260 * dt; p.vx *= 0.94;
+  }
+  state.particles = state.particles.filter((p) => p.life > 0);
 }
 
 // ---------- input ----------
@@ -358,12 +386,20 @@ function frame(now) {
     const playerSweep = stone.team === 'you' && (state.mouse.down || state.keys.s);
     const aiSweep = stone.team === 'rival' && state.aiSweep && speedOf(stone) > 120;
     state.sweeping = Boolean(playerSweep || aiSweep);
+    // Broom stamina: holding the brush down tires the sweepers out,
+    // pulsing it keeps the polish strong. Same rule for the rival.
+    state.broom = Math.max(0.15, Math.min(1,
+      state.broom + (state.sweeping ? -0.30 : 0.20) * dt));
+    state.ice.sweepPower = state.sweeping ? 0.35 + 0.65 * state.broom : 0;
     // Sub-step so fast takeouts do not tunnel through stones.
     const steps = 3;
     for (let i = 0; i < steps; i++) {
       const events = stepStones(state.stones, dt / steps, state.ice,
         state.sweeping ? stone.id : null);
-      for (const event of events) graniteClick(event.power);
+      for (const event of events) {
+        graniteClick(event.power);
+        if (event.power > 55) spawnImpact(event);
+      }
     }
     if (stone.inPlay && state.liveTrail) {
       const lastPoint = state.liveTrail[state.liveTrail.length - 1];
@@ -384,6 +420,8 @@ function frame(now) {
     state.sweeping = false;
   }
 
+  updateParticles(dt);
+  state.shake = Math.max(0, state.shake - dt * 26);
   drawScene(ctx, state, now);
   requestAnimationFrame(frame);
 }
@@ -434,6 +472,15 @@ if (shot === 'cover') {
   state.sweeping = true;
   state.liveTrail = [
     { x: 210, y: 384 }, { x: 320, y: 392 }, { x: 440, y: 398 }, { x: 540, y: 398 }, { x: 630, y: 394 }, { x: 706, y: 392 },
+  ];
+  state.broom = 0.72;
+  state.particles = [
+    { ring: true, x: 752, y: 384, life: 0.2, maxLife: 0.32, r: 34 },
+    ...Array.from({ length: 18 }, (_, i) => ({
+      x: 752 + Math.cos(i * 2.4) * (14 + (i % 5) * 9),
+      y: 384 + Math.sin(i * 2.4) * (10 + (i % 4) * 8) - 6,
+      vx: 0, vy: 0, life: 0.9, maxLife: 0.95, r: 2.6 + (i % 3),
+    })),
   ];
   state.prompt = 'SWEEP! Hold mouse / S';
   state.commentary = 'Drawn with the turn — sweep it past the guard and it sits shot stone.';

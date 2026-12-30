@@ -35,7 +35,12 @@ export function stepStones(stones, dt, ice, sweptId = null) {
     const sweeping = stone.id === sweptId;
     let friction = ice.friction;
     let curl = stone.spin * 1500 / (speed + 90);
-    if (sweeping) { friction *= 0.82; curl *= 0.55; stone.swept += dt; }
+    if (sweeping) {
+      // Broom power fades as the sweepers tire: pulse the brush to keep
+      // full polish, hold it down and the effect melts away.
+      const power = ice.sweepPower ?? 1;
+      friction *= 1 - 0.20 * power; curl *= 1 - 0.48 * power; stone.swept += dt;
+    }
     for (const patch of ice.frost) {
       const dx = (stone.x - patch.x) / patch.rx, dy = (stone.y - patch.y) / patch.ry;
       if (dx * dx + dy * dy < 1) friction *= 1.55;
