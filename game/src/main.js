@@ -35,6 +35,8 @@ const state = {
   spin: 1, power: 0, charging: false, chargeDir: 1,
   delivered: null, sweeping: false, liveTrail: null,
   broom: 1, particles: [], shake: 0, aimGhost: null,
+  surge: 0, rating: null, cam: { scale: 1, x: 640, y: 380 },
+  perfectSweepUntil: 0, chargeByMouse: false,
   ice: { friction: 50, frost: [], trails: [] },
   prompt: '', commentary: 'Welcome to Aurora House.',
   endMessage: '', stats: freshStats(),
@@ -73,6 +75,7 @@ function startMatch(rival) {
   state.end = 1;
   state.hammer = rng() < 0.5 ? 'you' : 'rival';
   state.stats = freshStats();
+  state.surge = 0; state.rating = null; state.cam = { scale: 1, x: 640, y: 380 };
   state.commentary = `${rival.name}, ${rival.title}, at ${rival.venue}. ${rival.quote}`;
   startEnd();
 }
@@ -144,6 +147,16 @@ function afterStoneStops() {
     if (kind === 'guard') state.stats.guardMade++;
     state.commentary = pickLine(kind, rng);
     if (kind === 'drawButton' || kind === 'takeout') crowdSwell(kind === 'takeout');
+    const RATINGS = {
+      drawButton: ['PERFECT DRAW!', 30], takeout: ['TAKEOUT!', 26],
+      raise: ['RAISE MADE!', 24], freeze: ['FROZEN SOLID!', 22],
+      drawHouse: ['IN THE HOUSE', 14], guard: ['GUARD SET', 12],
+    };
+    const rating = RATINGS[kind];
+    if (rating) {
+      state.surge = Math.min(100, state.surge + rating[1]);
+      state.rating = { text: rating[0], sub: `+${rating[1]} AURORA SURGE`, until: performance.now() + 2600 };
+    }
   } else {
     state.commentary = kind === 'takeout' ? pickLine('rivalHit', rng)
       : (kind === 'drawButton' || kind === 'drawHouse') ? pickLine('rivalDraw', rng)
@@ -289,7 +302,9 @@ function aiDeliver() {
     rivalStonesLeft: state.stonesLeft.rival, hammer: state.hammer,
   }, state.rival, rng);
   state.call = SHOT_CALLS.find((c) => c.id === shot.kind) || SHOT_CALLS[0];
+  state.prompt = `${state.rival.name} calls ${shot.kind.toUpperCase()}…`;
   deliver('rival', shot.angle, shot.speed, shot.spin, shot.kind);
+  state.prompt = `${state.rival.name} calls ${shot.kind.toUpperCase()}…`;
   state.aiSweep = shot.sweep;
 }
 
@@ -327,11 +342,55 @@ canvas.addEventListener('mousemove', (e) => {
 });
 canvas.addEventListener('mousedown', () => {
   initAudio(); state.mouse.down = true;
+  if (state.mode === 'aim') {
+    const chip = SHOT_CALLS.findIndex((c, i) =>
+      state.mouse.x >= 36 + i * 128 && state.mouse.x <= 154 + i * 128
+      && state.mouse.y >= 614 && state.mouse.y <= 654);
+    if (chip >= 0) {
+      state.call = SHOT_CALLS[chip];
+      state.commentary = `${state.call.name}: ${state.call.blurb}`;
+      updateCallTarget(); return;
+    }
+    state.mode = 'charging'; state.power = 0; state.chargeDir = 1;
+    state.chargeByMouse = true; return;
+  }
   if (state.mode === 'menu' || state.mode === 'cup') { startMatch(state.rival); return; }
   if (state.mode === 'endScore') { nextEndOrMatch(); return; }
   if (state.mode === 'matchEnd') { state.mode = 'menu'; return; }
 });
-window.addEventListener('mouseup', () => { state.mouse.down = false; });
+window.addEventListener('mouseup', () => {
+  state.mouse.down = false;
+  if (state.mode === 'charging' && state.chargeByMouse) {
+    state.chargeByMouse = false; playerDeliver();
+  }
+});
+// Touch: drag to aim, press-hold to charge, release to deliver,
+// hold during the slide to sweep.
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault(); initAudio();
+  const t = e.touches[0], rect = canvas.getBoundingClientRect();
+  state.mouse.x = (t.clientX - rect.left) * VIEW.width / rect.width;
+  state.mouse.y = (t.clientY - rect.top) * VIEW.height / rect.height;
+  state.mouse.down = true;
+  if (state.mode === 'menu' || state.mode === 'cup') { startMatch(state.rival); return; }
+  if (state.mode === 'endScore') { nextEndOrMatch(); return; }
+  if (state.mode === 'aim') {
+    state.mode = 'charging'; state.power = 0; state.chargeDir = 1;
+    state.chargeByMouse = true;
+  }
+}, { passive: false });
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  const t = e.touches[0], rect = canvas.getBoundingClientRect();
+  state.mouse.x = (t.clientX - rect.left) * VIEW.width / rect.width;
+  state.mouse.y = (t.clientY - rect.top) * VIEW.height / rect.height;
+}, { passive: false });
+canvas.addEventListener('touchend', (e) => {
+  e.preventDefault(); state.mouse.down = false;
+  if (state.mode === 'charging' && state.chargeByMouse) {
+    state.chargeByMouse = false; playerDeliver();
+  }
+}, { passive: false });
 
 window.addEventListener('keydown', (e) => {
   initAudio();
@@ -339,6 +398,16 @@ window.addEventListener('keydown', (e) => {
   state.keys[e.key.toLowerCase()] = true;
   const key = e.key.toLowerCase();
   if (key === 'm') { state.commentary = toggleMute() ? 'Sound off.' : 'Sound on.'; return; }
+  if (key === 'f' && state.mode === 'sliding' && state.delivered?.team === 'you') {
+    if (state.surge >= 40) {
+      state.surge -= 40;
+      state.perfectSweepUntil = performance.now() + 2500;
+      state.rating = { text: 'PERFECT SWEEP!', sub: 'AURORA SURGE SPENT', until: performance.now() + 1600 };
+    } else {
+      state.commentary = 'Aurora Surge needs 40 — make shots to charge it.';
+    }
+    return;
+  }
 
   if (state.mode === 'menu' || state.mode === 'cup') {
     const idx = RIVALS.indexOf(state.rival);
@@ -388,9 +457,11 @@ function frame(now) {
     state.sweeping = Boolean(playerSweep || aiSweep);
     // Broom stamina: holding the brush down tires the sweepers out,
     // pulsing it keeps the polish strong. Same rule for the rival.
+    const perfect = performance.now() < state.perfectSweepUntil;
+    if (perfect) state.sweeping = true;
     state.broom = Math.max(0.15, Math.min(1,
-      state.broom + (state.sweeping ? -0.30 : 0.20) * dt));
-    state.ice.sweepPower = state.sweeping ? 0.35 + 0.65 * state.broom : 0;
+      state.broom + (state.sweeping && !perfect ? -0.30 : 0.20) * dt));
+    state.ice.sweepPower = perfect ? 1 : state.sweeping ? 0.35 + 0.65 * state.broom : 0;
     // Sub-step so fast takeouts do not tunnel through stones.
     const steps = 3;
     for (let i = 0; i < steps; i++) {
@@ -420,6 +491,15 @@ function frame(now) {
     state.sweeping = false;
   }
 
+  // Broadcast camera: ease into the house as a stone arrives there.
+  const camTarget = state.mode === 'sliding' && state.delivered && state.delivered.x > 620
+    ? { scale: 1.32, x: 880, y: SHEET.centreY }
+    : { scale: 1, x: 640, y: 380 };
+  const ease = Math.min(1, dt * 2.6);
+  state.cam.scale += (camTarget.scale - state.cam.scale) * ease;
+  state.cam.x += (camTarget.x - state.cam.x) * ease;
+  state.cam.y += (camTarget.y - state.cam.y) * ease;
+  if (state.rating && performance.now() > state.rating.until && !state.frozen) state.rating = null;
   updateParticles(dt);
   state.shake = Math.max(0, state.shake - dt * 26);
   drawScene(ctx, state, now);
@@ -474,6 +554,9 @@ if (shot === 'cover') {
     { x: 210, y: 384 }, { x: 320, y: 392 }, { x: 440, y: 398 }, { x: 540, y: 398 }, { x: 630, y: 394 }, { x: 706, y: 392 },
   ];
   state.broom = 0.72;
+  state.surge = 68;
+  state.cam = { scale: 1.22, x: 860, y: SHEET.centreY };
+  state.rating = { text: 'PERFECT DRAW!', sub: '+30 AURORA SURGE', until: performance.now() + 999999 };
   state.particles = [
     { ring: true, x: 752, y: 384, life: 0.2, maxLife: 0.32, r: 34 },
     ...Array.from({ length: 18 }, (_, i) => ({
@@ -492,6 +575,7 @@ if (shot === 'cover') {
   state.call = SHOT_CALLS[0];
   state.mouse.y = SHEET.centreY - 58;
   state.power = 0.37;
+  state.surge = 45;
   state.prompt = 'Your stone — call it.';
   state.commentary = 'DRAW: slide it into the house and sit shot stone. Weight in the green.';
   updateCallTarget(); updateAim();

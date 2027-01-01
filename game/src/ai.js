@@ -37,8 +37,8 @@ function candidateShots(stones, team, rival, stonesLeft, hasHammer) {
 
   // Draws to spots around the button, both turns, three weights each —
   // a skip who only imagines one weight per line leaves stones short.
-  for (const [tx, ty] of [[0, 0], [-46, -40], [-46, 40], [30, -64], [30, 64], [-88, 0], [-20, -96], [-20, 96]]) {
-    for (const spin of [1, -1]) for (const w of [0.96, 1.0, 1.05]) {
+  for (const [tx, ty] of [[0, 0], [-46, -40], [-46, 40], [30, -64], [30, 64], [-88, 0], [-20, -96], [-20, 96], [-70, -70], [-70, 70], [58, 0], [-120, -34]]) {
+    for (const spin of [1, -1]) for (const w of [0.94, 0.98, 1.0, 1.04]) {
       const shot = aimAt(tx, ty, spin, 'draw'); shot.speedFactor = w; shots.push(shot);
     }
   }
@@ -112,7 +112,7 @@ export function chooseAiShot(state, rival, rng) {
   // Two-ply: the best few lines are re-valued after imagining the
   // opponent's strongest reply, so the skip stops leaving easy answers.
   // Stronger rivals look deeper; Maren mostly plays the sheet she sees.
-  const depth = rival.skill > 0.85 ? 7 : rival.skill > 0.7 ? 4 : 2;
+  const depth = rival.skill > 0.85 ? 10 : rival.skill > 0.7 ? 6 : 3;
   let best = null;
   for (const shot of scored.slice(0, depth)) {
     let replyGain = 0;
@@ -122,13 +122,13 @@ export function chooseAiShot(state, rival, rng) {
         { ...reply, team: 'you', id: 'reply-look', speed: base * reply.speedFactor }, state.ice);
       replyGain = Math.max(replyGain, evaluateSheet(afterReply, 'you', rival));
     }
-    const value = shot.value - 0.5 * Math.max(0, replyGain);
+    const value = shot.value - 0.65 * Math.max(0, replyGain);
     if (!best || value > best.value) best = { ...shot, value };
   }
   // Execution noise: angle and weight wobble inversely with skill.
   const wobble = 1 - rival.skill;
-  best.angle += (rng() - 0.5) * 0.016 * wobble * 2.2;
-  best.speed *= 1 + (rng() - 0.5) * 0.07 * wobble * 2;
-  best.sweep = rng() < 0.75;
+  best.angle += (rng() - 0.5) * 0.016 * wobble * 1.7;
+  best.speed *= 1 + (rng() - 0.5) * 0.07 * wobble * 1.5;
+  best.sweep = ['draw', 'guard', 'freeze'].includes(best.kind) || rng() < 0.6;
   return best;
 }

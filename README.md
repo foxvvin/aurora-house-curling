@@ -21,7 +21,11 @@ broadcast. Live counting badges number the stones scoring right now,
 broom stamina rewards pulsing the brush over holding it down, the aim
 line ends in a ghost stone where the call's weight finishes, granite
 hits spray ice chips, and the rival skip now imagines your best reply
-before committing (two-ply) with three weights per line.
+before committing (two-ply) with four weights per line. V3 adds a
+broadcast camera that eases into the house as a stone arrives, mouse
+and touch hold-to-charge delivery, made-shot rating banners that charge
+an Aurora Surge meter (spend it with F on a perfect sweep), aurora
+curtains, falling snow, rival portraits, and a deeper-reading AI.
 
 ## Run it
 

@@ -14,18 +14,24 @@ export function drawScene(ctx, state, time) {
     ctx.translate(Math.sin(time / 31) * state.shake, Math.cos(time / 27) * state.shake * 0.7);
   }
   drawSky(ctx, state, time);
+  ctx.save();
+  const cam = state.cam || { scale: 1, x: 640, y: 380 };
+  ctx.translate(640, 380); ctx.scale(cam.scale, cam.scale); ctx.translate(-cam.x, -cam.y);
   drawSheet(ctx, state);
   drawTrails(ctx, state);
   if (state.mode === 'aim' || state.mode === 'charging') drawAimPreview(ctx, state);
   drawStones(ctx, state, time);
   if (state.mode === 'sliding') drawSweepers(ctx, state, time);
+  drawParticles(ctx, state);
+  ctx.restore();
+  drawSnow(ctx, time);
   if (state.mode !== 'menu' && state.mode !== 'cup') {
     drawHud(ctx, state);
     drawHouseInset(ctx, state);
     drawBottomBar(ctx, state, time);
   }
   if (state.mode === 'menu' || state.mode === 'cup') drawMenu(ctx, state, time);
-  drawParticles(ctx, state);
+  if (state.rating) drawRating(ctx, state, time);
   if (state.mode === 'endScore') drawEndOverlay(ctx, state);
   if (state.mode === 'matchEnd') drawMatchOverlay(ctx, state);
   ctx.restore();
@@ -90,6 +96,34 @@ function drawSky(ctx, state, time) {
   }
   ctx.globalAlpha = 1;
 
+  // Aurora curtains: vertical light veils hanging over the roofline.
+  for (let band = 0; band < 2; band++) {
+    for (let x = 0; x < VIEW.width; x += 22) {
+      const sway = Math.sin(x / 190 + time / 2400 + band * 2.1) * 26;
+      const top = 6 + band * 34 + Math.sin(x / 150 + time / 3000) * 10;
+      const len = 92 + Math.sin(x / 97 - time / 1900 + band) * 30;
+      const g = ctx.createLinearGradient(0, top, 0, top + len);
+      g.addColorStop(0, hexA(colours.aurora[band % 2], 0.30));
+      g.addColorStop(1, hexA(colours.aurora[(band + 1) % 2], 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(x + sway * 0.3, top, 15, len);
+    }
+  }
+  // Mountain ridge and pine silhouettes behind the rink.
+  ctx.fillStyle = 'rgba(8,22,40,0.85)';
+  ctx.beginPath(); ctx.moveTo(0, 168);
+  for (let x = 0; x <= VIEW.width; x += 80) {
+    ctx.lineTo(x + 40, 108 + ((x * 7) % 53));
+    ctx.lineTo(x + 80, 168);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(5,16,30,0.95)';
+  for (let x = 14; x < VIEW.width; x += 46) {
+    const h = 30 + ((x * 13) % 22);
+    ctx.beginPath();
+    ctx.moveTo(x, 172 - h); ctx.lineTo(x - 9, 172); ctx.lineTo(x + 9, 172);
+    ctx.closePath(); ctx.fill();
+  }
   // Crowd silhouettes behind the boards, top and bottom.
   ctx.fillStyle = 'rgba(6,14,26,0.88)';
   for (let x = 8; x < VIEW.width; x += 26) {
@@ -128,6 +162,14 @@ function drawSheet(ctx, state) {
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.ellipse(patch.x, patch.y, patch.rx, patch.ry, 0, 0, Math.PI * 2); ctx.fill();
   }
+  // Diagonal broadcast sheen sweeping the ice.
+  const sheen = ctx.createLinearGradient(left, top, right, bottom);
+  sheen.addColorStop(0, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.42, 'rgba(255,255,255,0.20)');
+  sheen.addColorStop(0.58, 'rgba(125,211,252,0.10)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(left, top, right - left, bottom - top);
   ctx.restore();
 
   // Centre-ice emblem and side lines, so the long sheet reads as a rink.
@@ -246,6 +288,8 @@ export function drawStone(ctx, stone, time) {
     const a = i * 2.4 + (stone.id ? String(stone.id).length : 0);
     ctx.fillRect(stone.x + Math.cos(a) * r * 0.62, stone.y + Math.sin(a) * r * 0.62, 2.4, 2.4);
   }
+  ctx.beginPath(); ctx.ellipse(stone.x - 6, stone.y - 8, 7, 4, -0.6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fill();
   const team = TEAMS[stone.team];
   const turn = stone.moving ? time / 320 * (stone.spin || 1) : 0.6;
   ctx.save(); ctx.translate(stone.x, stone.y); ctx.rotate(turn);
@@ -463,6 +507,21 @@ function drawBottomBar(ctx, state, time) {
   ctx.fillStyle = broom > 0.45 ? '#37e6a0' : broom > 0.25 ? '#ffd166' : '#d7263d';
   roundRect(ctx, bx + 52, by - 13, Math.max(8, broom * bw), 11, 6); ctx.fill();
 
+  // Aurora Surge: charged by made shots, spent with F on a perfect sweep.
+  const surge = state.surge ?? 0;
+  ctx.fillStyle = '#bfe3ff'; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'left';
+  ctx.fillText('SURGE [F]', 910, by - 4);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  roundRect(ctx, 910, by + 2, 140, 11, 6); ctx.fill();
+  const sg = ctx.createLinearGradient(910, 0, 1050, 0);
+  sg.addColorStop(0, '#37e6a0'); sg.addColorStop(1, '#b18cff');
+  ctx.fillStyle = sg;
+  if (surge > 0) { roundRect(ctx, 910, by + 2, Math.max(8, surge / 100 * 140), 11, 6); ctx.fill(); }
+  if (surge >= 40) {
+    ctx.fillStyle = '#37e6a0'; ctx.font = `900 12px ${FONT}`;
+    ctx.fillText('READY!', 910, by + 30);
+  }
+
   // Turn prompt + commentary.
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffd166'; ctx.font = `900 20px ${FONT}`;
@@ -492,30 +551,37 @@ function drawMenu(ctx, state, time) {
     ctx.strokeStyle = selected ? '#ffd166' : 'rgba(125,211,252,0.55)';
     ctx.lineWidth = selected ? 4 : 2;
     roundRect(ctx, x, y, w, h, 18); ctx.stroke();
+    drawPortrait(ctx, x + w / 2, y + 52, rival, unlocked);
     ctx.fillStyle = '#ffffff'; ctx.font = `900 27px ${FONT}`;
-    ctx.fillText(unlocked ? rival.name : '???', x + w / 2, y + 44);
+    ctx.fillText(unlocked ? rival.name : '???', x + w / 2, y + 118);
     ctx.fillStyle = '#ffd166'; ctx.font = `800 17px ${FONT}`;
-    ctx.fillText(unlocked ? rival.title : 'Win the previous match to unlock', x + w / 2, y + 72);
+    ctx.fillText(unlocked ? rival.title : 'Win the previous match to unlock', x + w / 2, y + 144);
     ctx.fillStyle = '#cfe8f7'; ctx.font = `600 16px ${FONT}`;
-    ctx.fillText(unlocked ? rival.venue : '', x + w / 2, y + 102);
-    ctx.fillText(unlocked ? `Ice: ${rival.ice} · Style: ${rival.style}` : '', x + w / 2, y + 126);
+    ctx.fillText(unlocked ? `${rival.venue} · ${'★'.repeat(i + 1)}${'☆'.repeat(2 - i)}` : '', x + w / 2, y + 168);
+    ctx.fillText(unlocked ? `Ice: ${rival.ice} · Style: ${rival.style}` : '', x + w / 2, y + 190);
     ctx.font = `italic 600 15px ${FONT}`;
-    if (unlocked) wrapText(ctx, rival.quote, x + w / 2, y + 154, w - 36, 19, 2);
+    if (unlocked) wrapText(ctx, rival.quote, x + w / 2, y + 208, w - 36, 16, 2);
     if (state.cupWins.includes(rival.id)) {
       ctx.fillStyle = '#37e6a0';
-      roundRect(ctx, x + w / 2 - 46, y + h - 36, 92, 26, 13); ctx.fill();
+      roundRect(ctx, x + w - 104, y + 12, 92, 26, 13); ctx.fill();
       ctx.fillStyle = '#052e1b'; ctx.font = `900 15px ${FONT}`;
-      ctx.fillText('✓ BEATEN', x + w / 2, y + h - 18);
+      ctx.fillText('✓ BEATEN', x + w - 58, y + 30);
     }
   });
 
-  ctx.fillStyle = '#ffffff'; ctx.font = `900 25px ${FONT}`;
-  const pulse = 0.72 + Math.sin(time / 320) * 0.28;
+  const pulse = 0.85 + Math.sin(time / 320) * 0.15;
   ctx.globalAlpha = pulse;
-  ctx.fillText('← → CHOOSE RIVAL · ENTER / CLICK TO PLAY', VIEW.width / 2, 606);
+  const pg = ctx.createLinearGradient(490, 0, 790, 0);
+  pg.addColorStop(0, '#d7263d'); pg.addColorStop(1, '#f4602e');
+  ctx.fillStyle = pg;
+  roundRect(ctx, 490, 572, 300, 54, 27); ctx.fill();
+  ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+  roundRect(ctx, 490, 572, 300, 54, 27); ctx.stroke();
+  ctx.fillStyle = '#ffffff'; ctx.font = `900 27px ${FONT}`;
+  ctx.fillText('▶  PLAY MATCH', VIEW.width / 2, 608);
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#9fc7e8'; ctx.font = `600 17px ${FONT}`;
-  ctx.fillText('Mouse aims · hold SPACE for weight, release to deliver · hold mouse / S to sweep · 1–5 shot calls · Q/E turn · M mute',
+  ctx.fillText('Mouse aims · hold mouse / SPACE for weight, release to deliver · hold to sweep · F perfect sweep · 1–5 calls · Q/E turn',
     VIEW.width / 2, 644);
 }
 
@@ -601,4 +667,60 @@ function wrapText(ctx, text, cx, y, maxWidth, lineHeight, maxLines) {
 function hexA(hex, alpha) {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+}
+
+// Falling snow over the whole broadcast.
+function drawSnow(ctx, time) {
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  for (let i = 0; i < 70; i++) {
+    const x = (i * 197 + time / 38 * (1 + (i % 3) * 0.4)) % VIEW.width;
+    const y = (i * 89 + time / 16 * (1 + (i % 4) * 0.3)) % VIEW.height;
+    ctx.globalAlpha = 0.18 + ((i * 31) % 10) / 22;
+    ctx.beginPath(); ctx.arc(x, y, 1.4 + (i % 3), 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Big broadcast rating banner for a made shot.
+function drawRating(ctx, state, time) {
+  const remain = state.rating.until - performance.now();
+  const a = state.frozen ? 1 : Math.max(0, Math.min(1, remain / 700));
+  ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center';
+  const pop = 1 + Math.min(0.12, Math.max(0, (remain - 2200)) / 4000);
+  ctx.translate(VIEW.width / 2, 150); ctx.scale(pop, pop);
+  ctx.font = `900 44px ${FONT}`;
+  ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(5,16,30,0.9)';
+  ctx.strokeText(state.rating.text, 0, 0);
+  const g = ctx.createLinearGradient(-220, 0, 220, 0);
+  g.addColorStop(0, '#37e6a0'); g.addColorStop(0.55, '#ffd166'); g.addColorStop(1, '#ff8fa3');
+  ctx.fillStyle = g; ctx.fillText(state.rating.text, 0, 0);
+  ctx.font = `900 17px ${FONT}`; ctx.fillStyle = '#e6f2fb';
+  ctx.strokeText(state.rating.sub, 0, 30); ctx.fillText(state.rating.sub, 0, 30);
+  ctx.restore();
+}
+
+// Vector portrait for a rival skip card.
+function drawPortrait(ctx, cx, cy, rival, unlocked) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+  const g = ctx.createLinearGradient(cx, cy - 38, cx, cy + 38);
+  g.addColorStop(0, rival.colours.sky[1]); g.addColorStop(1, rival.colours.sky[0]);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = rival.colours.aurora[0]; ctx.lineWidth = 3; ctx.stroke();
+  ctx.clip();
+  ctx.fillStyle = TEAMS.rival.handle;
+  ctx.beginPath(); ctx.ellipse(cx, cy + 44, 30, 22, 0, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy + 2, 17, 0, Math.PI * 2);
+  ctx.fillStyle = unlocked ? '#f2c9a0' : '#5a6b7a'; ctx.fill();
+  ctx.fillStyle = rival.id === 'sanna' ? '#e8eef4' : rival.id === 'ilya' ? '#2b2118' : '#7a4a21';
+  ctx.beginPath(); ctx.arc(cx, cy - 4, 18, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+  if (rival.id === 'sanna') { ctx.fillRect(cx - 20, cy - 6, 7, 30); ctx.fillRect(cx + 13, cy - 6, 7, 30); }
+  if (unlocked) {
+    ctx.fillStyle = '#1d3557';
+    ctx.beginPath(); ctx.arc(cx - 6, cy + 2, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 6, cy + 2, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#1d3557'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy + 8, 6, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  }
+  ctx.restore();
 }
